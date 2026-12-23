@@ -4,13 +4,15 @@ import pathlib
 import re
 from streamlit.testing.v1 import AppTest
 
+ROOT_DIR = pathlib.Path(__file__).resolve().parent.parent
+APP_PATH = str(ROOT_DIR / "app.py")
 EMOJI_PATTERN = re.compile(r"[\U0001F000-\U0001FFFF\u2600-\u27BF\u2300-\u23FF\u2B00-\u2BFF\uFE0F\u2205]")
 
 
 def test_no_emoji_icons_or_deprecated_args_in_web_ui_and_readme():
     """确保 Web 入口、所有页面模块、主题与 README.md 不含表情图标、icon= 参数及已弃用参数。"""
-    targets = [pathlib.Path("app.py"), pathlib.Path("README.md"), pathlib.Path("utils/ui_theme.py")] + sorted(
-        pathlib.Path("pages").glob("*.py")
+    targets = [ROOT_DIR / "app.py", ROOT_DIR / "README.md", ROOT_DIR / "utils/ui_theme.py"] + sorted(
+        (ROOT_DIR / "pages").glob("*.py")
     )
     emoji_hits = {}
     deprecated_hits = []
@@ -32,7 +34,7 @@ def test_no_emoji_icons_or_deprecated_args_in_web_ui_and_readme():
 
 def test_workbench_demo_ocr_end_to_end():
     """验证默认进入工作台、加载样张、识别输出及清空状态流程。"""
-    at = AppTest.from_file("app.py", default_timeout=60)
+    at = AppTest.from_file(APP_PATH, default_timeout=60)
     at.run()
     assert not at.exception, f"默认页面启动异常: {at.exception}"
 
@@ -52,7 +54,7 @@ def test_workbench_demo_ocr_end_to_end():
 
 def test_benchmark_and_history_pages_render():
     """验证多模型评测页与历史管理页切换渲染无异常。"""
-    at = AppTest.from_file("app.py", default_timeout=90)
+    at = AppTest.from_file(APP_PATH, default_timeout=90)
     at.run()
 
     at.sidebar.radio(key="nav_sys").set_value("多模型横向评测").run()
@@ -67,7 +69,7 @@ def test_benchmark_and_history_pages_render():
 
 def test_algorithm_lab_v1_to_v5_pages_render():
     """验证算法演进实验室 V1–V5 各页面切换加载无异常。"""
-    at = AppTest.from_file("app.py", default_timeout=60)
+    at = AppTest.from_file(APP_PATH, default_timeout=60)
     at.run()
 
     at.sidebar.radio(key="nav_mode").set_value("算法演进实验室 (V1–V5)").run()
