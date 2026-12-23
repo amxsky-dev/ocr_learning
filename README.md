@@ -1,101 +1,151 @@
-# 🧭 OCR 架构演进教学沙箱 (OCR Learning Sandbox)
+# OCR 识别系统
 
-这是一个端到端的深度学习交互式沙箱项目，旨在通过**第一性原理**从零构建并剖析光学字符识别（OCR）技术的历史演进。本项目基于 PyTorch 和 Streamlit，将极度抽象的网络张量变化、序列对齐、注意力机制（Attention）转化为了浏览器中可滑动、可推演的直观热力图。
+[![CI](https://github.com/sky666svip-beep/ocr_learning/actions/workflows/ci.yml/badge.svg)](https://github.com/sky666svip-beep/ocr_learning/actions/workflows/ci.yml)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](requirements.txt)
+[![License: MIT](https://img.shields.io/badge/License-MIT-0F5C5C.svg)](LICENSE)
+[![Streamlit](https://img.shields.io/badge/Streamlit-1.35%2B-FF4B4B.svg)](app.py)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688.svg)](api/server.py)
 
-通过五个极具代表性的架构迭代（V1 ➡️ V5），本项目展示了 OCR 技术是如何从“传统切分”一步步走向“视觉与语言大一统”的。
+本项目基于 Python、Streamlit、FastAPI、RapidOCR (PP-OCRv4 ONNX)、PyTorch、PyMuPDF 与 SQLite 实现，包含通用中英文图片/PDF 识别工作台、REST API 接口、离线批量命令行工具，以及 V1–V5 OCR 算法实验页面。
 
-## ✨ 核心特性
+## 系统架构
 
-- **🚀 架构全景演化**：包含 5 代 OCR 核心架构（CNN、CRNN、Seq2Seq、Transformer Joint、ViT）。
-- **📊 极客级可视化**：实时解剖传统垂直投影切割柱状图、CTC 对齐热力矩阵、注意力机制游走光晕（Attention Map）、以及 Transformer 的自相关（Self-Attention）全景矩阵。
-- **⚙️ 浏览器内实时训练**：内置 `SyntheticTextDataset` 动态数据生成器，支持在侧边栏直接调节超参数（Epoch, LR, Batch Size）并实时重训练模型观察收敛过程。
-- **🏭 SOTA 工业级挂载**：V5 版本支持一键挂载 HuggingFace 预训练大模型（如微软 TrOCR），体验工业级中英文手写/印刷体识别与跨模态对齐魔法。
-- **🛡️ 统一抗毁滤网**：内置处理 Domain Shift 的图像预处理流水线（灰度同化、中值降噪、CLAHE 直方图均衡），自动抵抗外部真实图的噪点干扰。
+![系统分层架构图](docs/images/system_architecture.png)
 
-## 🗺️ 五代架构全景 (Evolutionary Stages)
+## 界面与功能说明
 
-沙箱左侧导航栏提供了穿越五个时代的入口：
+### 1. 识别工作台 (`pages/ocr_workbench.py`)
 
-### 1. V1: 经典切分架构 (传统 CV + CNN)
-- **原理**：图像预处理 $\rightarrow$ 投影柱状图寻谷底切分 $\rightarrow$ CNN 孤立分类。
-- **教学目的**：展现传统图像处理如何被“字体粘连”、“倾斜”与“噪声”轻易击败，暴露出“先切再认”的致命木桶效应。
+![识别工作台与检测框可视化](docs/images/ocr_workbench.png)
 
-### 2. V2: 端到端序列建模 (CRNN + CTC)
-- **原理**：不对称池化 CNN 提取时序切片 $\rightarrow$ Bi-LSTM 赋予前后文关联 $\rightarrow$ CTC 动态规划求解序列。
-- **教学目的**：展示 CTC 损失函数如何利用 `Blank`（空白符）极其优雅地解决字符粘连问题，彻底消灭物理切分步骤。
+- 支持单张/多张图片（PNG、JPG、JPEG、BMP、WEBP）与 PDF 文档（可设 DPI 与页码范围）识别。
+- 自动评估首图分辨率、拉普拉斯清晰度、亮度、暗底状态与光照不均。
+- 提供暗底自动反色、形态学去阴影、霍夫倾斜校正、中值滤波、CLAHE 对比度增强、非锐化掩模锐化、Otsu 二值化及百分比 ROI 区域裁剪。
+- 支持检测框叠加显示、置信度阈值过滤、版面同行重排与多列表格行还原。
+- 内置 4 套结构化字段抽取规则：通用键值对与实体、发票/财务单据、身份证（含 GB 11643-1999 校验位验证）、车牌与物流运单。
+- 支持导出 TXT、JSON、Markdown、带 UTF-8 BOM 的 CSV 及结构化 JSON。
 
-### 3. V3: 隐式语言模型 (Seq2Seq + Attention)
-- **原理**：CNN 空间展开 $\rightarrow$ Bahdanau Attention 权重映射 $\rightarrow$ RNN Decoder 自回归。
-- **教学目的**：打破 CTC“字符独立假设”的弱点，让模型学会“结合语境猜字”。你可以拖动滑块，直观看到模型在输出字符时，目光是如何在原图上游走的。
+### 2. 多模型横向评测 (`pages/model_benchmark.py`)
 
-### 4. V4: 混合强架构 (CNN + Transformer Encoder + CTC/Attn)
-- **原理**：引入 Transformer Encoder 替代 RNN 解决串行瓶颈，并采用 `0.5*CTC + 0.5*CrossEntropy` 的双头联合训练。
-- **教学目的**：展现工程界的极致妥协与优化——用 CTC 分支作“保底安全网”强制硬对齐，防止纯 Attention 分支在长图上的“视线漂移（Alignment Drift）”。
+![多模型横向评测配置界面](docs/images/model_benchmark.png)
 
-### 5. V5: 双模式极境 (纯 Vision Transformer)
-- **原理**：抛弃 CNN！利用 Patch Embedding 将图像碎为 256 块，纯粹依赖 ViT Encoder (Self-Attention) 和 Transformer Decoder (Cross-Attention) 翻译。
-- **教学目的**：展示多模态大一统时代的 SOTA 思路。支持手搓微型 ViT 洞析底层原理，也支持挂载 `microsoft/trocr-small-printed` 窥探亿级参数模型的绝对实力。
+![6 类退化场景基准评测准确率矩阵](docs/images/benchmark_suite_heatmap.png)
 
-## 🛠️ 项目结构
+- 单图对比：在同一输入图上对比 RapidOCR 与本地 V1–V5 模型，输出识别文本、检测框数、置信度、耗时，并支持输入参考真值计算 `1 - CER` 字符准确率。
+- 批量场景套件：在 6 类固定退化样本（纯数字、日期编号、倾斜畸变、高斯噪点、光照阴影、暗底中英混合）上统计平均准确率、完全匹配率及 P50/P95 延迟，并输出场景与引擎准确率矩阵。
+
+### 3. 历史记录管理 (`pages/history_manager.py`)
+- 使用本地 SQLite (`data/ocr_history.db`) 存储识别记录与压缩缩略图。
+- 支持按关键词、引擎与来源类型检索，支持查看详情、人工修改并保存校对文本、单条或批量导出，以及引擎调用次数与耗时趋势统计。
+
+### 4. REST API 与命令行工具
+- `api/server.py`：基于 FastAPI 提供 `/health`、`/api/v1/engines`、`/api/v1/ocr/image`、`/api/v1/ocr/pdf`、`/api/v1/benchmark` 与 `/api/v1/history` 接口。
+- `cli.py`：支持对单张图片、PDF 或目录执行离线批量识别、自动预处理、结构化抽取与多格式导出。
+
+### 5. 算法演进实验 (`pages/v1_traditional.py` ~ `pages/v5_vit_ocr.py`)
+
+![算法演进实验室 V4 多行切分与 CTC-Attention 双分支对齐](docs/images/v4_lab_alignment.png)
+
+- V1：传统投影切分 + SimpleDigitCNN 单字符分类
+- V2：CRNN + CTC 序列识别
+- V3：Seq2Seq + Bahdanau Attention
+- V4：CNN + Transformer Encoder + CTC/Attention 联合训练（可选 STN）
+- V5：微型 ViT-OCR 与 HuggingFace TrOCR 推理
+
+## 目录结构
 
 ```text
 ocr_learning/
-├── app.py                      # Streamlit 主入口，统一路由控制
-├── pages/                      # 各代架构对应的交互 UI 页面
-│   ├── v1_traditional.py
-│   ├── v2_crnn_ctc.py
-│   ├── v3_seq2seq_attn.py
-│   ├── v4_transformer_joint.py
-│   └── v5_vit_ocr.py
-├── models/                     # 纯净的 PyTorch 网络架构定义
-│   ├── cnn_classifier.py
-│   ├── crnn_ctc.py
-│   ├── seq2seq_attn.py
-│   ├── v4_transformer_joint.py
-│   └── v5_vit_ocr.py
-├── utils/                      # 基础组件
-│   ├── data_generator.py       # 合成数据集生成器 (定长/变长/格式化语境)
-│   └── image_processing.py     # 统一图像清洗防线与 CV 操作
-├── docs/                       # 各版本的深度架构复盘与原理探究文档
-├── train_*.py                  # 各版本的独立训练脚本
-└── ...
-
+├── .github/
+│   ├── workflows/ci.yml        # GitHub Actions 自动化 pytest 工作流
+│   ├── ISSUE_TEMPLATE/         # Bug 报告与功能建议模板
+│   └── PULL_REQUEST_TEMPLATE.md
+├── .streamlit/config.toml      # Streamlit 主题与导航配置
+├── app.py                      # Streamlit 入口与侧边栏路由
+├── cli.py                      # 离线批量识别命令行工具
+├── requirements.txt            # Python 依赖清单
+├── packages.txt                # Streamlit Cloud 系统级依赖（OpenCV 无头库与中文字体）
+├── LICENSE                     # MIT 开源协议
+├── CONTRIBUTING.md             # 贡献指南
+├── api/
+│   └── server.py               # FastAPI 接口服务
+├── core/
+│   ├── schemas.py              # OCRBox / OCRResult 数据结构与 CER 计算
+│   ├── engines.py              # RapidOCR、V1–V5 与 TrOCR 统一推理适配层
+│   ├── postprocessor.py        # 版面同行重排、表格还原与结构化字段抽取
+│   ├── benchmark_suite.py      # 6 类退化场景批量基准评测
+│   ├── pdf_processor.py        # PyMuPDF PDF 逐页渲染
+│   ├── exporter.py             # TXT / JSON / Markdown / CSV / 结构化 JSON 导出
+│   └── history_store.py        # SQLite 历史存储、检索、校对与聚合统计
+├── pages/                      # Streamlit 页面模块（系统页 + V1–V5 实验页）
+├── models/                     # V1–V5 PyTorch 网络定义与权重文件
+├── utils/
+│   ├── image_processing.py     # 图像质量评估、预处理、ROI 裁剪、跨平台字体与框绘制
+│   ├── ui_theme.py             # Web 界面 CSS 样式与排版组件
+│   └── data_generator.py       # 实验训练用合成数据生成器
+├── tests/                      # pytest 自动化测试用例
+├── docs/
+│   ├── images/                 # README 界面截图、架构图与基准评测图
+│   └── *.md                    # 架构设计及迭代记录
+└── train_*.py                  # V1–V5 训练脚本
 ```
 
-## 🚀 安装与运行
+## 安装与运行
 
-**1. 克隆项目与安装依赖**
+安装依赖：
 
 ```bash
-git clone [https://github.com/your-username/ocr_learning.git](https://github.com/your-username/ocr_learning.git)
-cd ocr_learning
-pip install torch torchvision numpy opencv-python pillow matplotlib seaborn streamlit transformers
-
+pip install -r requirements.txt
 ```
 
-**2. 启动沙箱**
+启动 Web 界面：
 
 ```bash
 streamlit run app.py
-
 ```
 
-> 系统将自动在浏览器中打开 Web 交互界面。建议拥有 CUDA 环境的机器运行以获得最佳的实时训练体验（CPU 亦可流畅进行推理演示）。
+启动 REST API 服务（接口文档位于 `http://127.0.0.1:8000/docs`）：
 
-## 📖 深入阅读
-
-我们在项目中内置了详尽的复盘记录，深入解释了每一代代码背后的设计哲学与妥协，强烈建议阅读 `docs/` 目录下的复盘文档：
-
-* [V1 架构演进复盘记录](https://www.google.com/search?q=docs/v1_traditional_architecture_review.md)
-* [V2 CRNN_CTC 架构解析](https://www.google.com/search?q=docs/v2_crnn_ctc_architecture_review.md)
-* [V3 Seq2Seq_Attention 的凝视](https://www.google.com/search?q=docs/v3_seq2seq_attn_architecture_review.md)
-* [V4 联合架构双面真理](https://www.google.com/search?q=docs/v4_transformer_joint_architecture_review.md)
-* [V5 视觉语言大一统 ViT](https://www.google.com/search?q=docs/v5_vit_ocr_architecture_review.md)
-
----
-
-*“这是所有端到端 OCR 方案的对照基石，理解序列建模核心价值的必经之路。”*
-
+```bash
+uvicorn api.server:app --host 127.0.0.1 --port 8000
 ```
 
+使用命令行工具：
+
+```bash
+# 查看可用引擎
+python cli.py --list-engines
+
+# 对目录内图片与 PDF 执行识别并导出结构化 JSON
+python cli.py -i ./samples -e rapidocr -f structured_json --extract invoice --auto-enhance -o out.json
 ```
+
+运行测试：
+
+```bash
+python -m pytest -v
+```
+
+## 在线部署（Streamlit Community Cloud）
+
+本项目已完成 Linux 无头环境与中文字体适配，可直接部署至 [Streamlit Community Cloud](https://share.streamlit.io/)：
+
+1. 登录 Streamlit Community Cloud 并点击 **New app**，关联本 GitHub 仓库与 `main` 分支。
+2. 将主入口文件（Main file path）设为 `app.py`，推荐 Python 版本选择 `3.11`。
+3. 平台会自动读取根目录的 `packages.txt`（安装 `libgl1`、`libglib2.0-0` 解决无头 OpenCV 依赖，安装 `fonts-wqy-zenhei`、`fonts-dejavu-core` 保障中英文样张与图表渲染）以及 `requirements.txt`。
+4. 部署完成后默认开箱启用 **RapidOCR (PP-OCRv4 ONNX)** 通用中英文识别工作台、批量场景基准评测与历史管理；V1–V5 自研实验模型可在对应实验页侧边栏直接发起在线训练，或将本地训练权重按需托管。
+
+## 相关文档
+
+- [OCR 系统架构与迭代记录](docs/ocr_system_architecture_review.md)
+- [V1 传统切分架构记录](docs/v1_traditional_architecture_review.md)
+- [V2 CRNN + CTC 架构记录](docs/v2_crnn_ctc_architecture_review.md)
+- [V3 Seq2Seq + Attention 架构记录](docs/v3_seq2seq_attn_architecture_review.md)
+- [V4 Transformer 联合架构记录](docs/v4_transformer_joint_architecture_review.md)
+- [V5 ViT-OCR 架构记录](docs/v5_vit_ocr_architecture_review.md)
+- [V1–V5 鲁棒性改进记录](docs/v1_v5_robustness_architecture_review.md)
+
+## 参与贡献与开源协议
+
+- 欢迎通过 Issue 反馈问题或提交 Pull Request，详见 [贡献指南](CONTRIBUTING.md)。
+- 本项目基于 [MIT License](LICENSE) 开源。

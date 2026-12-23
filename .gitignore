@@ -2,3 +2,8 @@
 /.agents
 __pycache__/
 findings.md
+data/
+*.db
+*.db-journal
+*.db-wal
+.pytest_cache/
