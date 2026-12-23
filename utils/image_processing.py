@@ -1,3 +1,4 @@
+import os
 import cv2
 import numpy as np
 
@@ -340,3 +341,307 @@ def extract_character_patches(gray_img, bounding_boxes, target_size=(32, 32)):
         patches.append(patch_img)
         
     return patches
+
+
+# ==========================================
+# 实用 OCR 识别系统：预处理增强、ROI 裁剪与检测框绘制
+# ==========================================
+
+def crop_roi_by_ratio(image_pil, x1_pct: float, y1_pct: float, x2_pct: float, y2_pct: float):
+    """
+    按百分比区间 [0, 100] 裁剪自定义 ROI 区域。
+    返回: (裁剪后 PIL.Image, 像素坐标框 (x1, y1, x2, y2))
+    """
+    w, h = image_pil.size
+    left = max(0, min(int(round(w * x1_pct / 100.0)), w - 1))
+    right = max(left + 1, min(int(round(w * x2_pct / 100.0)), w))
+    top = max(0, min(int(round(h * y1_pct / 100.0)), h - 1))
+    bottom = max(top + 1, min(int(round(h * y2_pct / 100.0)), h))
+    crop_box = (left, top, right, bottom)
+    return image_pil.crop(crop_box), crop_box
+
+
+def draw_roi_preview(image_pil, crop_box: tuple[int, int, int, int]):
+    """在原图上绘制 ROI 红色选区框并对框外区域做半透明压暗预览。"""
+    from PIL import Image
+
+    rgb = np.array(image_pil.convert("RGB"))
+    x1, y1, x2, y2 = crop_box
+    dimmed = (rgb * 0.45).astype(np.uint8)
+    dimmed[y1:y2, x1:x2] = rgb[y1:y2, x1:x2]
+    thickness = max(2, min(rgb.shape[0], rgb.shape[1]) // 200)
+    cv2.rectangle(dimmed, (x1, y1), (x2, y2), (235, 50, 50), thickness)
+    return Image.fromarray(dimmed)
+
+
+def assess_image_quality(image_pil) -> dict:
+    """
+    评估输入图像的 OCR 友好度：分辨率、拉普拉斯清晰度、亮度、对比度、暗底与光照不均。
+    返回结构化质量诊断与预处理推荐开关。
+    """
+    rgb = np.array(image_pil.convert("RGB"))
+    h, w = rgb.shape[:2]
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+
+    blur_score = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+    mean_brightness = float(np.mean(gray))
+    contrast_std = float(np.std(gray))
+    bg_blur = cv2.GaussianBlur(gray, (51, 51), 0)
+    shadow_std = float(np.std(bg_blur))
+
+    is_dark_bg = mean_brightness < 95.0
+    has_shadow = (not is_dark_bg) and shadow_std > 28.0
+    is_blurry = blur_score < 60.0
+    is_low_contrast = contrast_std < 35.0
+
+    tips = []
+    if is_dark_bg:
+        tips.append("检测到暗色背景/白字黑底，建议开启「暗底自动反色」")
+    if has_shadow:
+        tips.append("检测到光照不均或纸面阴影，建议开启「文档去阴影」")
+    if is_blurry:
+        tips.append("画面略显模糊，建议开启「智能锐化」或提高拍摄/PDF DPI")
+    if is_low_contrast:
+        tips.append("画面对比度偏低，建议开启「CLAHE 对比度增强」")
+    if min(w, h) < 40:
+        tips.append("图像尺寸过小，可能影响文本检测效果")
+
+    if not tips:
+        grade = "优"
+    elif len(tips) == 1:
+        grade = "良"
+    else:
+        grade = "需增强"
+
+    return {
+        "width": w,
+        "height": h,
+        "blur_score": round(blur_score, 1),
+        "mean_brightness": round(mean_brightness, 1),
+        "contrast_std": round(contrast_std, 1),
+        "shadow_std": round(shadow_std, 1),
+        "is_dark_bg": is_dark_bg,
+        "has_shadow": has_shadow,
+        "is_blurry": is_blurry,
+        "grade": grade,
+        "recommendations": tips,
+        "recommended_flags": {
+            "auto_invert": is_dark_bg,
+            "remove_shadows": has_shadow,
+            "enhance_contrast": is_low_contrast,
+            "sharpen": is_blurry,
+        },
+    }
+
+
+def remove_document_shadow(rgb_np: np.ndarray) -> np.ndarray:
+    """利用形态学背景估计消除手机拍照文档的局部阴影与光照不均。"""
+    planes = cv2.split(rgb_np)
+    kernel = np.ones((7, 7), np.uint8)
+    result_planes = []
+    for plane in planes:
+        dilated = cv2.dilate(plane, kernel)
+        bg_img = cv2.medianBlur(dilated, 21)
+        diff_img = 255 - cv2.absdiff(plane, bg_img)
+        norm_img = cv2.normalize(diff_img, None, alpha=0, beta=255, norm_type=cv2.NORM_MINMAX, dtype=cv2.CV_8UC1)
+        result_planes.append(norm_img)
+    return cv2.merge(result_planes)
+
+
+def auto_invert_if_dark(rgb_np: np.ndarray, threshold: float = 95.0) -> tuple[np.ndarray, bool]:
+    """检测暗色主题/白字黑底图片并自动反转为白底黑字。"""
+    gray = cv2.cvtColor(rgb_np, cv2.COLOR_RGB2GRAY)
+    if float(np.mean(gray)) < threshold:
+        return (255 - rgb_np).astype(np.uint8), True
+    return rgb_np, False
+
+
+def sharpen_image(rgb_np: np.ndarray) -> np.ndarray:
+    """使用非锐化掩模 (Unsharp Mask) 增强模糊文字边缘清晰度。"""
+    blurred = cv2.GaussianBlur(rgb_np, (0, 0), 1.5)
+    return cv2.addWeighted(rgb_np, 1.5, blurred, -0.5, 0)
+
+
+def apply_system_preprocess(
+    image_pil,
+    skew_correction: bool = False,
+    denoise: bool = False,
+    enhance_contrast: bool = False,
+    binarize: bool = False,
+    remove_shadows: bool = False,
+    auto_invert: bool = False,
+    sharpen: bool = False,
+    max_side: int = 3200,
+):
+    """
+    面向实用 OCR 引擎的可控 RGB 预处理管线（含超大分辨率内存保护、反色、去阴影、纠偏、降噪、增强与锐化）。
+    返回: (处理后 RGB PIL.Image, 处理元数据 dict)
+    """
+    from PIL import Image
+
+    work = image_pil.convert("RGB")
+    meta = {"skew_angle": 0.0, "inverted": False, "resized": False, "steps": []}
+
+    # 超大图保护：防止超高像素照片造成内存尖峰与推理卡死
+    if max_side and max(work.size) > max_side:
+        scale = max_side / float(max(work.size))
+        new_size = (max(1, int(work.size[0] * scale)), max(1, int(work.size[1] * scale)))
+        work = work.resize(new_size, Image.Resampling.LANCZOS)
+        meta["resized"] = True
+        meta["steps"].append(f"超大图缩放 ({new_size[0]}×{new_size[1]})")
+
+    rgb = np.array(work)
+
+    if auto_invert:
+        rgb, did_invert = auto_invert_if_dark(rgb)
+        if did_invert:
+            meta["inverted"] = True
+            meta["steps"].append("暗底自动反色")
+
+    if remove_shadows:
+        rgb = remove_document_shadow(rgb)
+        meta["steps"].append("文档去阴影")
+
+    if skew_correction:
+        gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+        edges = cv2.Canny(gray, 50, 150, apertureSize=3)
+        lines = cv2.HoughLinesP(edges, 1, np.pi / 180, 100, minLineLength=80, maxLineGap=10)
+        angles = []
+        if lines is not None:
+            for line in lines:
+                lx1, ly1, lx2, ly2 = line[0]
+                if lx2 != lx1:
+                    ang = np.degrees(np.arctan((ly2 - ly1) / (lx2 - lx1)))
+                    if -35 <= ang <= 35:
+                        angles.append(ang)
+        if angles:
+            skew_angle = float(np.median(angles))
+            meta["skew_angle"] = round(skew_angle, 2)
+            if abs(skew_angle) > 0.5:
+                h, w = rgb.shape[:2]
+                mat = cv2.getRotationMatrix2D((w // 2, h // 2), skew_angle, 1.0)
+                rgb = cv2.warpAffine(
+                    rgb, mat, (w, h),
+                    flags=cv2.INTER_CUBIC,
+                    borderMode=cv2.BORDER_CONSTANT,
+                    borderValue=(255, 255, 255),
+                )
+                meta["steps"].append(f"自动纠偏 ({skew_angle:+.2f}°)")
+
+    if denoise:
+        rgb = cv2.medianBlur(rgb, 3)
+        meta["steps"].append("中值降噪")
+
+    if enhance_contrast:
+        lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB)
+        l_ch, a_ch, b_ch = cv2.split(lab)
+        clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+        l_enhanced = clahe.apply(l_ch)
+        rgb = cv2.cvtColor(cv2.merge((l_enhanced, a_ch, b_ch)), cv2.COLOR_LAB2RGB)
+        meta["steps"].append("CLAHE 对比度增强")
+
+    if sharpen:
+        rgb = sharpen_image(rgb)
+        meta["steps"].append("智能锐化")
+
+    if binarize:
+        gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+        _, binary = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        rgb = cv2.cvtColor(binary, cv2.COLOR_GRAY2RGB)
+        meta["steps"].append("Otsu 二值化")
+
+    return Image.fromarray(rgb), meta
+
+
+def draw_ocr_boxes(image_pil, boxes, show_index: bool = True, show_conf: bool = True):
+    """
+    在原图上叠加可视化多边形检测框与编号/置信度标签。
+    支持四点多边形 [[x1,y1], ...] 与 OCRBox 对象列表。
+    """
+    from PIL import Image
+
+    canvas = np.array(image_pil.convert("RGB")).copy()
+    if not boxes:
+        return Image.fromarray(canvas)
+
+    h, w = canvas.shape[:2]
+    line_thickness = max(2, min(h, w) // 350)
+    font_scale = max(0.45, min(h, w) / 1400.0)
+
+    for idx, item in enumerate(boxes, start=1):
+        pts_raw = item.box if hasattr(item, "box") else item["box"]
+        conf = float(item.confidence if hasattr(item, "confidence") else item.get("confidence", 1.0))
+        if not pts_raw or len(pts_raw) < 4:
+            continue
+
+        pts = np.array(pts_raw, dtype=np.int32).reshape((-1, 1, 2))
+        # 按置信度区分颜色：高置信翠绿、中置信琥珀、低置信警示红
+        if conf >= 0.85:
+            color = (34, 180, 95)
+        elif conf >= 0.65:
+            color = (235, 155, 20)
+        else:
+            color = (225, 65, 65)
+
+        cv2.polylines(canvas, [pts], isClosed=True, color=color, thickness=line_thickness)
+
+        label_parts = []
+        if show_index:
+            label_parts.append(f"#{idx}")
+        if show_conf:
+            label_parts.append(f"{conf * 100:.0f}%")
+        if label_parts:
+            label = " ".join(label_parts)
+            tx = int(max(0, min(p[0] for p in pts_raw)))
+            ty = int(max(18, min(p[1] for p in pts_raw) - 4))
+            (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)
+            cv2.rectangle(canvas, (tx, max(0, ty - th - 6)), (tx + tw + 6, ty + 2), color, -1)
+            cv2.putText(
+                canvas, label, (tx + 3, ty - 2),
+                cv2.FONT_HERSHEY_SIMPLEX, font_scale, (255, 255, 255), 1, cv2.LINE_AA
+            )
+
+    return Image.fromarray(canvas)
+
+
+_CJK_FONT_CANDIDATES = (
+    r"C:\Windows\Fonts\msyh.ttc",
+    r"C:\Windows\Fonts\simhei.ttf",
+    r"C:\Windows\Fonts\simsun.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+    "/System/Library/Fonts/PingFang.ttc",
+    "/System/Library/Fonts/STHeiti Light.ttc",
+)
+
+_LATIN_FONT_CANDIDATES = (
+    r"C:\Windows\Fonts\arial.ttf",
+    r"C:\Windows\Fonts\consola.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/System/Library/Fonts/Helvetica.ttc",
+)
+
+
+def load_system_font(size: int = 36, prefer_cjk: bool = False):
+    """跨平台加载系统 TrueType 字体（兼容 Windows / Linux / macOS），返回 (font, matched_preferred_ttf)。"""
+    from PIL import ImageFont
+
+    if prefer_cjk:
+        for path in _CJK_FONT_CANDIDATES:
+            if os.path.exists(path):
+                return ImageFont.truetype(path, size), True
+        for path in _LATIN_FONT_CANDIDATES:
+            if os.path.exists(path):
+                return ImageFont.truetype(path, size), False
+    else:
+        for path in (*_LATIN_FONT_CANDIDATES, *_CJK_FONT_CANDIDATES):
+            if os.path.exists(path):
+                return ImageFont.truetype(path, size), True
+
+    try:
+        return ImageFont.load_default(size=size), False
+    except TypeError:
+        return ImageFont.load_default(), False

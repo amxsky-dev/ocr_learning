@@ -1,0 +1,29 @@
+# 核心 Web 与数据展示
+streamlit>=1.35.0
+pandas>=2.0.0
+matplotlib>=3.8.0
+seaborn>=0.13.0
+
+# 通用中英文 OCR 主引擎 (PP-OCRv4 ONNX)
+rapidocr-onnxruntime>=1.4.0
+onnxruntime>=1.17.0
+
+# 图像处理与 PDF 解析
+opencv-python>=4.8.0
+Pillow>=10.0.0
+numpy>=1.24.0
+PyMuPDF>=1.24.0
+
+# 算法演进实验室 (V1-V5 PyTorch & TrOCR)
+torch>=2.1.0
+torchvision>=0.16.0
+transformers>=4.40.0
+
+# REST API 服务 (FastAPI)
+fastapi>=0.115.0
+uvicorn>=0.30.0
+python-multipart>=0.0.12
+
+# 自动化测试
+pytest>=8.0.0
+httpx>=0.27.0

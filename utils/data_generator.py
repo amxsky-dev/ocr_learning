@@ -5,6 +5,20 @@ import torch
 from torch.utils.data import Dataset
 from PIL import Image, ImageDraw, ImageFont
 
+
+def _resolve_default_font_path() -> str:
+    """按平台查找可用的无衬线数字字体路径，便于 Linux/云端在线训练实验复用。"""
+    candidates = (
+        "C:/Windows/Fonts/arial.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+    )
+    for path in candidates:
+        if os.path.exists(path):
+            return path
+    return "arial.ttf"
+
 class SyntheticDigitDataset(Dataset):
     """
     动态生成 0-9 印刷体数字图像的 PyTorch 数据集。
@@ -15,11 +29,7 @@ class SyntheticDigitDataset(Dataset):
         self.img_size = img_size
         self.transform = transform
         
-        # 预加载/配置默认字体 (此处采用预设系统常见字体作为演示基底)
-        # Windows 常见的 Arial 字体路径
-        self.font_path = "C:/Windows/Fonts/arial.ttf"
-        if not os.path.exists(self.font_path):
-            self.font_path = "arial.ttf" # Fallback, 依赖 PIL 寻找默认
+        self.font_path = _resolve_default_font_path()
             
     def _generate_digit_image(self, digit):
         # 1. 创建干净的白色背景 RGB 图像
@@ -91,9 +101,7 @@ class SyntheticTextDataset(Dataset):
         self.max_len = max_len
         self.transform = transform
         
-        self.font_path = "C:/Windows/Fonts/arial.ttf"
-        if not os.path.exists(self.font_path):
-            self.font_path = "arial.ttf"
+        self.font_path = _resolve_default_font_path()
             
     def _generate_text_image(self, text):
         img = Image.new('RGB', self.img_size, color=(255, 255, 255))
