@@ -11,30 +11,28 @@ import matplotlib.pyplot as plt
 from models.seq2seq_attn import Seq2Seq
 from train_v3 import train_seq2seq_model, VOCAB_SIZE, id2char, EOS_TOKEN
 from train_v3 import text_to_tensor
+from utils.ui_theme import apply_chart_style, render_page_header, render_section_head
 
 def render_v3_ui():
-    st.title("OCR V3: Seq2Seq + Attention 隐式语言模型")
-    st.markdown("""
-    > “赋予机器语境的凝视”
-    > V3 彻底摒弃了 CTC 假设“字与字之间互相独立”的弱局。通过 Encoder-Decoder 架构，模型在每一步推断时，
-    > 不仅**看着从 CNN 传来的图** (Attention Map)，还在**读着自己上一步写下的字** (Language Model)。
-    > 它能通过学习，掌握类似类似 `YYYY-MM` 日期格式或车牌号的潜在组合规则。
-    """)
+    apply_chart_style()
+    device_txt = "GPU (CUDA)" if torch.cuda.is_available() else "CPU"
+    render_page_header(
+        eyebrow="ALGORITHM LAB · V3",
+        title="OCR V3：Seq2Seq + Attention 隐式语言模型",
+        description="采用 CNN 编码器与 Bahdanau Attention 自回归解码器，支持按时间步可视化空间注意力分布。",
+        meta_items=[("加速设备", device_txt)],
+    )
     
     # --- 侧边栏: 训练控制台 ---
-    st.sidebar.header("⚙️ V3 训练控制台 (Seq2Seq)")
-    st.sidebar.markdown("由于语言模型参数极大，其训练过程会略长于前两代。")
-    
-    # 【GPU 硬件展示】
-    device_txt = "GPU (CUDA)" if torch.cuda.is_available() else "CPU"
-    st.sidebar.success(f"当前加速引擎: **{device_txt}**")
+    st.sidebar.markdown('<div class="ocr-nav-label">V3 训练控制台</div>', unsafe_allow_html=True)
+    st.sidebar.caption("重训练带 Teacher Forcing 的 Seq2Seq 注意力模型。")
 
     # 包含 Teacher forcing 和大量参数，默认给足迭代期
-    train_epochs = st.sidebar.slider("🏃 训练轮次 (Epochs)", min_value=1, max_value=100, value=25, key="v3_ep")
-    batch_size = st.sidebar.selectbox("📦 Batch Size", [16, 32, 64, 128], index=1, key="v3_bs")
-    learning_rate = st.sidebar.number_input("📉 学习率 (LR)", min_value=0.00001, max_value=0.1, value=0.001, step=0.0001, format="%.5f", key="v3_lr")
+    train_epochs = st.sidebar.slider("训练轮次 (Epochs)", min_value=1, max_value=100, value=25, key="v3_ep")
+    batch_size = st.sidebar.selectbox("Batch Size", [16, 32, 64, 128], index=1, key="v3_bs")
+    learning_rate = st.sidebar.number_input("学习率 (LR)", min_value=0.00001, max_value=0.1, value=0.001, step=0.0001, format="%.5f", key="v3_lr")
     
-    if st.sidebar.button("🚀 开始训练新模型 (V3)"):
+    if st.sidebar.button("开始训练 (V3)", type="primary", width="stretch", key="v3_train_btn"):
         st.sidebar.info("生成结构化语言图集并在 LSTM+Attention 加持下开始训练...")
         
         progress_bar = st.sidebar.progress(0)
@@ -70,6 +68,8 @@ def render_v3_ui():
         )
         
         st.sidebar.success(f"V3训练完成！最佳 Loss: {best_loss:.4f}")
+        from core.engines import clear_engine_cache
+        clear_engine_cache()
         st.cache_resource.clear()
 
 
@@ -108,7 +108,7 @@ def render_v3_ui():
         
         # --- 注入 V1-V5 统一图片清洗增强防线 ---
         from utils.image_processing import unified_enhance_image
-        image_pil = unified_enhance_image(image_pil)
+        image_pil = unified_enhance_image(image_pil)["image"]
         
         # 裁剪并贴图防撕裂机制 (与 V2 相同)
         img_np = np.array(image_pil)
@@ -155,11 +155,9 @@ def render_v3_ui():
             st.error("未能识别出序列，请提供清晰图像或再多训练几个 Epoch。")
             st.stop()
             
-        st.success(f"🔥 模型最终译码结果: **{''.join(decoded_chars)}**")
+        st.success(f"模型译码结果：**{''.join(decoded_chars)}**")
 
-        st.markdown("---")
-        st.subheader("👁️ 注意力游走矩阵展现 (Attention Visualizer)")
-        st.markdown("滑动下方控制器，**观察模型在吐出每一个字符时，究竟死死盯住了图片上的哪一处像素区。**")
+        render_section_head("注意力分布可视化 (Attention Visualizer)", "滑动下方时间步指针，观察每一步输出对应的图像空间权重。")
         
         # 定义滑动控制轴
         step_idx = st.slider("时间步推断指针 (Time Step):", min_value=0, max_value=valid_steps-1, value=0, 
@@ -190,4 +188,4 @@ def render_v3_ui():
         # 3. 叠加并使用 Streamlit 展示
         overlay = cv2.addWeighted(bg_rgb, 0.4, heatmap, 0.6, 0)
         
-        st.image(overlay, caption="Attention Heatmap (Jet Overlay)", use_container_width=False)
+        st.image(overlay, caption="Attention Heatmap (Jet Overlay)", width="content")

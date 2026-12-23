@@ -13,6 +13,7 @@ from models.v5_vit_ocr import V5ViTOCR
 from train_v5_vit import train_v5_vit_model
 from train_v5_vit import VOCAB_SIZE, id2char, EOS_TOKEN
 from utils.image_processing import unified_enhance_image
+from utils.ui_theme import apply_chart_style, render_page_header, render_section_head
 
 # ==========================================
 # 页面缓存机制
@@ -29,7 +30,7 @@ def load_v5_local_model(nl, nh):
             model.eval()
             return model, device
         except Exception as e:
-            st.sidebar.error("⚠️ 本地微型 ViT 权重与所选层数不匹，请重新训练！")
+            st.sidebar.error("本地微型 ViT 权重与所选层数不匹配，请调整参数或重新训练。")
             return None, device
     return None, device
 
@@ -55,28 +56,30 @@ def load_huggingface_trocr(repo_id):
         return None, None, None
 
 def render_v5_ui():
-    st.title("OCR V5: 双模式 Vision Transformer (ViT-OCR/TrOCR)")
-    st.markdown("""
-    > “视觉与语言的大一统时代 (A Unified Transformer View)”
-    > 彻底抛除 CNN 提取器！这是本沙箱的最强演化形态。
-    > 本版本采用双层验证体系：**左侧可选用教学手搓版**（洞析 256 个切块如何自相注意），也能**一键加载 HuggingFace 预训练大模型**体验工业级中文/英文排版 SOTA 读取并窥探 Cross-Attention 对齐魔法。
-    """)
+    apply_chart_style()
+    device_txt = "GPU (CUDA)" if torch.cuda.is_available() else "CPU"
+    render_page_header(
+        eyebrow="ALGORITHM LAB · V5",
+        title="OCR V5：Vision Transformer (ViT-OCR / TrOCR)",
+        description="无 CNN 骨干的纯 Transformer 识别架构，支持本地 256-Patch 微型 ViT 训练解剖与 HuggingFace TrOCR 预训练模型推理。",
+        meta_items=[("加速设备", device_txt)],
+    )
     
     # --- 侧边栏 ---
-    st.sidebar.header("🕹️ V5 引擎启动器")
+    st.sidebar.markdown('<div class="ocr-nav-label">V5 引擎模式</div>', unsafe_allow_html=True)
     
-    engine_mode = st.sidebar.radio("选择运行核心：", ["🔬 手搓微型 ViT (教学模式)", "🏭 预训练 TrOCR (工业 SOTA)"])
+    engine_mode = st.sidebar.radio("运行模式", ["本地微型 ViT (教学模式)", "预训练 TrOCR (HuggingFace)"], key="v5_engine_mode")
     st.sidebar.divider()
     
-    if engine_mode == "🔬 手搓微型 ViT (教学模式)":
-        st.sidebar.markdown("**本地沙盒网络调参**")
-        num_layers = st.sidebar.slider("🧱 Encoder/Decoder 层数", 1, 3, 2, key="v5_nl")
-        nhead = st.sidebar.selectbox("🎯 Attention 头数", [1, 2, 4], index=1, key="v5_nh")
-        train_epochs = st.sidebar.slider("🏃 训练轮次 (Epochs)", min_value=1, max_value=100, value=25, key="v5_ep")
-        batch_size = st.sidebar.selectbox("📦 Batch Size", [16, 32, 64, 128], index=1, key="v5_bs")
-        learning_rate = st.sidebar.number_input("📉 学习率 (LR)", min_value=0.00001, max_value=0.1, value=0.001, step=0.0001, format="%.5f", key="v5_lr")
+    if engine_mode == "本地微型 ViT (教学模式)":
+        st.sidebar.markdown('<div class="ocr-nav-label">网络与训练参数</div>', unsafe_allow_html=True)
+        num_layers = st.sidebar.slider("Encoder/Decoder 层数", 1, 3, 2, key="v5_nl")
+        nhead = st.sidebar.selectbox("Attention 头数", [1, 2, 4], index=1, key="v5_nh")
+        train_epochs = st.sidebar.slider("训练轮次 (Epochs)", min_value=1, max_value=100, value=25, key="v5_ep")
+        batch_size = st.sidebar.selectbox("Batch Size", [16, 32, 64, 128], index=1, key="v5_bs")
+        learning_rate = st.sidebar.number_input("学习率 (LR)", min_value=0.00001, max_value=0.1, value=0.001, step=0.0001, format="%.5f", key="v5_lr")
         
-        if st.sidebar.button("🚀 开始训练本地 ViT (V5)"):
+        if st.sidebar.button("开始训练 (V5)", type="primary", width="stretch", key="v5_train_btn"):
             progress_bar = st.sidebar.progress(0)
             metrics_placeholder = st.sidebar.empty()
             chart_placeholder = st.sidebar.empty()
@@ -110,10 +113,12 @@ def render_v5_ui():
                 num_dec_layers=num_layers
             )
             st.sidebar.success(f"本地 ViT 训练完成！最佳 Loss: {best_loss:.4f}")
+            from core.engines import clear_engine_cache
+            clear_engine_cache()
             st.cache_resource.clear()
             
     else:
-        st.sidebar.markdown("**HuggingFace 在线模型库**")
+        st.sidebar.markdown('<div class="ocr-nav-label">HuggingFace 模型库</div>', unsafe_allow_html=True)
         hf_models = [
             "microsoft/trocr-small-printed",
             "microsoft/trocr-base-stage1",
@@ -127,23 +132,23 @@ def render_v5_ui():
         if not chosen_hf:
             st.stop()
             
-        with st.sidebar.status(f"正在挂载 {chosen_hf}..."):
+        with st.spinner(f"正在加载预训练模型 {chosen_hf}..."):
             hf_proc, hf_model, hf_dev = load_huggingface_trocr(chosen_hf)
-            if hf_model is None:
-                st.sidebar.error("预训练模型加载失败，请检查网络或库是否存在。")
-                st.stop()
-            st.sidebar.success("挂载极速完成！")
+        if hf_model is None:
+            st.sidebar.error("预训练模型加载失败，请检查网络或依赖。")
+            st.stop()
+        st.sidebar.caption(f"已加载：{chosen_hf}")
 
     # --- 主检验场 ---
-    uploaded_file = st.file_uploader("请上传待推理的图片 (推荐上传带有较长文本的图像考验纯 Transformer 的解析力)", type=["png", "jpg", "jpeg"], key="v5_file")
+    uploaded_file = st.file_uploader("上传待推理图片（支持 PNG / JPG / JPEG）", type=["png", "jpg", "jpeg"], key="v5_file")
 
     if uploaded_file is not None:
         image_pil = Image.open(uploaded_file).convert('RGB')
         
         # 显示图片区域
-        st.image(image_pil, caption="用户原图", use_container_width=True)
+        st.image(image_pil, caption="用户原图", width="stretch")
         
-        if engine_mode == "🔬 手搓微型 ViT (教学模式)":
+        if engine_mode == "本地微型 ViT (教学模式)":
             model, device = load_v5_local_model(num_layers, nhead)
             if model is None:
                 st.warning("缺失 V5 教学版权重，请点击左侧开展实地演戏训练！")
@@ -151,7 +156,7 @@ def render_v5_ui():
                 
             # 执行预处理 (转换为我们沙箱规范定义的 256x32 L)
             image_gray = image_pil.convert('L')
-            image_gray = unified_enhance_image(image_gray)
+            image_gray = unified_enhance_image(image_gray)["image"]
             
             # TODO: 进行裁剪排版对其至 256x32
             img_np = np.array(image_gray)
@@ -178,13 +183,13 @@ def render_v5_ui():
             clean_preds = [p for p in preds if p not in (SOS_ID, EOS_ID, PAD_ID)]
             decoded_text = "".join([id2char.get(p, "?") for p in clean_preds])
             
-            st.success(f"🟢 **【微型 ViT 解码器推断结果】**: `{decoded_text}`")
+            st.success(f"本地微型 ViT 译码结果：`{decoded_text}`")
             
             render_local_vit_visualizations(canv, decoded_text, self_attns, cross_attns)
             
         else:
             # 工业 SOTA 路线
-            st.info("TrOCR 将通过内部自带的 Processor 解构整幅彩色图像...")
+            st.info("TrOCR 正在通过自带 Processor 预处理图像并执行解码...")
             pixel_values = hf_proc(images=image_pil, return_tensors="pt").pixel_values.to(hf_dev)
             
             with torch.no_grad():
@@ -192,7 +197,7 @@ def render_v5_ui():
                 out = hf_model.generate(pixel_values, output_attentions=True, output_scores=True, return_dict_in_generate=True)
                 
             decoded_text = hf_proc.batch_decode(out.sequences, skip_special_tokens=True)[0]
-            st.success(f"🔵 **【TrOCR SOTA 工业级译码结果】**: `{decoded_text}`")
+            st.success(f"TrOCR 预训练模型译码结果：`{decoded_text}`")
             
             # HuggingFace 的 Attention Tuple 极为复杂，抽取其末端层以便展示
             # 注意: 生成器在每一解码步都会输出一层 attention
@@ -214,12 +219,11 @@ def render_v5_ui():
 # 独立的可视化排版模块
 # ==========================================
 def render_local_vit_visualizations(canv, decoded_text, self_attns, cross_attns):
-    st.markdown("---")
-    st.subheader("👁️ 纯 Attention 矩阵多维解刨")
+    render_section_head("Attention 矩阵解析", "依次展示 Encoder 内部自注意力矩阵与 Decoder 跨模态对齐权重。")
     
     # 1. Self Attention Map (Encoder)
-    with st.expander("🧩 1. ViT Encoder 的内部共振图 (Self-Attention Maps)", expanded=True):
-        st.markdown("此时图片已化为了 256 个切成 `4x8` 大小的图像切块 (Patch)。这些切片在进入注意力头时相互沟通。")
+    with st.expander("1. ViT Encoder 自注意力矩阵 (Self-Attention)", expanded=True):
+        st.caption("图像切分为 256 个 4×8 Patch，矩阵展示 Patch 之间的自注意力权重。")
         if len(self_attns) > 0:
             last_self = self_attns[-1].squeeze().cpu().numpy() # [256, 256] 或是多头 [2, 256, 256]
             if len(last_self.shape) == 3:
@@ -227,14 +231,14 @@ def render_local_vit_visualizations(canv, decoded_text, self_attns, cross_attns)
             
             fig, ax = plt.subplots(figsize=(7, 7))
             sns.heatmap(last_self, cmap="mako", cbar=False, ax=ax, xticklabels=False, yticklabels=False)
-            ax.set_title("Patch 到 Patch 的交谈密度")
+            ax.set_title("Patch-to-Patch Self-Attention")
             st.pyplot(fig)
             plt.close(fig)
 
     # 2. Cross Attention (Decoder gazing at Encoder)
     if len(cross_attns) > 0 and len(decoded_text) > 0:
-        with st.expander("🔦 2. Transformer Decoder 投射与凝视 (Cross-Attention Maps)", expanded=True):
-            st.markdown("当文本解码器试图读出一个字时，它会向所有 256 个图像 Patch 广播求索。这就是多模态交互时“视线追踪”的核心机密。")
+        with st.expander("2. Transformer Decoder 跨模态注意力 (Cross-Attention)", expanded=True):
+            st.caption("拖动滑块查看解码器在各时间步对 256 个图像 Patch 的注意力投影。")
             
             step = st.slider("拖拽以查看逐步跨模态对齐", 0, len(decoded_text)-1, 0, key="v5_s1")
             
@@ -257,20 +261,19 @@ def render_local_vit_visualizations(canv, decoded_text, self_attns, cross_attns)
             bg_rgb = cv2.cvtColor(255 - np.array(canv), cv2.COLOR_GRAY2RGB)
             over = cv2.addWeighted(bg_rgb, 0.4, heat_color, 0.6, 0)
             
-            st.image(over, caption=f"解构字符 '{decoded_text[step]}' 时产生的绝对空间视界焦点", use_container_width=True)
+            st.image(over, caption=f"解构字符 '{decoded_text[step]}' 时的空间焦点", width="stretch")
 
 def render_hf_trocr_visualizations(image_pil, decoded_text, enc_attn, dec_cross, sequences):
-    st.markdown("---")
-    st.subheader("🌋 工业 SOTA 注意力投影溯源")
+    render_section_head("TrOCR 注意力投影分析", "按解码时间步展示最后一层 Cross-Attention 在原图上的空间分布。")
     if enc_attn is None or dec_cross is None:
-        st.info("该模型的输出结构无法完美兼容我们的注意力挖掘钩子，暂只提供译码展示。")
+        st.info("当前模型输出结构不兼容注意力提取钩子，仅展示译码文本。")
         return
         
     # HuggingFace 的图像通常是较大的如 384x384。Patch 长度对应着诸如 576 等 (取决于 16x16 切块)
     import math
     
-    with st.expander("🎯 Cross-Attention 跨模态投影", expanded=True):
-        st.markdown("探测 HuggingFace 巨兽是如何盯住并抽出语义的。")
+    with st.expander("Cross-Attention 跨模态投影", expanded=True):
+        st.caption("按解码时间步展示 TrOCR 解码器最后一层 Cross-Attention 在原图上的空间分布。")
         
         # dec_cross 是个长列表, 每个 item 对应 decode step
         valid_steps = min(len(decoded_text), len(dec_cross))
@@ -307,6 +310,6 @@ def render_hf_trocr_visualizations(image_pil, decoded_text, enc_attn, dec_cross,
                 img_cv = cv2.cvtColor(np.array(image_pil), cv2.COLOR_RGB2BGR)
                 over = cv2.addWeighted(img_cv, 0.5, heat_color, 0.5, 0)
                 
-                st.image(cv2.cvtColor(over, cv2.COLOR_BGR2RGB), caption=f"预测 '{decoded_text[step]}' 步的视点", use_container_width=True)
+                st.image(cv2.cvtColor(over, cv2.COLOR_BGR2RGB), caption=f"预测 '{decoded_text[step]}' 步的视点", width="stretch")
             else:
                 st.warning("Patch 数量非严格正方形，重塑失败。")

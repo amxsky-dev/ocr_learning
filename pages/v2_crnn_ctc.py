@@ -11,29 +11,28 @@ import seaborn as sns
 # Custom Modules
 from models.crnn_ctc import CRNN
 from train_crnn import train_crnn_model
+from utils.ui_theme import apply_chart_style, render_page_header, render_section_head
 
 def render_v2_ui():
-    st.title("OCR V2: CRNN + CTC 端到端序列建模")
-    st.markdown("""
-    > “消灭切分，连接时序”
-    > V2 引入了 Bi-LSTM 结合上下文特征，并使用最核心的 CTC (Connectionist Temporal Classification) 损失函数。
-    > 它允许网络自由输出包含 `Blank` (空白/转移符) 的序列流，从而**完美解决了由于字体粘连导致的切割失败问题**。
-    """)
+    apply_chart_style()
+    device_txt = "GPU (CUDA)" if torch.cuda.is_available() else "CPU"
+    render_page_header(
+        eyebrow="ALGORITHM LAB · V2",
+        title="OCR V2：CRNN + CTC 端到端序列建模",
+        description="使用不对称卷积提取序列特征，经 Bi-LSTM 与 CTC 损失直接对齐输出字符序列，消除显式字符切分步骤。",
+        meta_items=[("加速设备", device_txt)],
+    )
     
     # --- 侧边栏: 训练控制台 ---
-    st.sidebar.header("⚙️ V2 训练控制台 (CRNN)")
-    st.sidebar.markdown("实时重训练定长序列识别网络。")
-    
-    # 【GPU 硬件展示】
-    device_txt = "GPU (CUDA)" if torch.cuda.is_available() else "CPU"
-    st.sidebar.success(f"当前加速引擎: **{device_txt}**")
+    st.sidebar.markdown('<div class="ocr-nav-label">V2 训练控制台</div>', unsafe_allow_html=True)
+    st.sidebar.caption("实时重训练 CRNN 序列识别网络。")
 
     # CRNN 需要比单纯 CNN 更多的步数才能让特征与序列对齐收敛，因此默认升至 15 Epoch
-    train_epochs = st.sidebar.slider("🏃 训练轮次 (Epochs)", min_value=1, max_value=100, value=15, key="v2_ep")
-    batch_size = st.sidebar.selectbox("📦 Batch Size", [16, 32, 64, 128], index=1, key="v2_bs")
-    learning_rate = st.sidebar.number_input("📉 学习率 (LR)", min_value=0.00001, max_value=0.1, value=0.001, step=0.0001, format="%.5f", key="v2_lr")
+    train_epochs = st.sidebar.slider("训练轮次 (Epochs)", min_value=1, max_value=100, value=15, key="v2_ep")
+    batch_size = st.sidebar.selectbox("Batch Size", [16, 32, 64, 128], index=1, key="v2_bs")
+    learning_rate = st.sidebar.number_input("学习率 (LR)", min_value=0.00001, max_value=0.1, value=0.001, step=0.0001, format="%.5f", key="v2_lr")
     
-    if st.sidebar.button("🚀 开始训练新模型 (V2)"):
+    if st.sidebar.button("开始训练 (V2)", type="primary", width="stretch", key="v2_train_btn"):
         st.sidebar.info("构建序列数据集并开辟 LSTM 寻路...")
         
         progress_bar = st.sidebar.progress(0)
@@ -69,6 +68,8 @@ def render_v2_ui():
         )
         
         st.sidebar.success(f"V2训练完成！最佳 Loss: {best_loss:.4f}")
+        from core.engines import clear_engine_cache
+        clear_engine_cache()
         st.cache_resource.clear()
 
 
@@ -107,7 +108,7 @@ def render_v2_ui():
         
         # --- 注入 V1-V5 统一图片清洗增强防线 ---
         from utils.image_processing import unified_enhance_image
-        image_pil = unified_enhance_image(image_pil)
+        image_pil = unified_enhance_image(image_pil)["image"]
         
         img_np = np.array(image_pil)
         # 【BUG FIX】先消除四周多余留白区域，否则包含巨大白边的图片压缩到 H:32 后连带文字变得极其微小
@@ -137,8 +138,8 @@ def render_v2_ui():
         paste_x = min(5, 256 - new_w)
         canv.paste(scaled_img, (paste_x, 0))
         
-        st.subheader("1. 序列化输入特征图")
-        st.image(canv, caption="自适应组装为 [256 x 32] 维度的连续信号列", use_container_width=False)
+        render_section_head("1. 序列化输入特征图", "自适应规范化为 256×32 单行灰度特征输入。")
+        st.image(canv, caption="256×32 输入画布", width="content")
         
         # 推理
         transform = get_v2_transform()
@@ -152,14 +153,9 @@ def render_v2_ui():
             # 挤压 batch (现在是单张推理), 转置为绘图形状：[NumClasses(11), TimeSteps(32)]
             probs = probs.squeeze(1).T.cpu().numpy()
             
-        st.subheader("2. CTC 对齐概率矩阵 (热力图)")
-        st.markdown("*X轴：时间步 Sequence T  |  Y轴：0代表 Blank空白分隔符，1-10 映射真实数字*")
+        render_section_head("2. CTC 对齐概率矩阵", "X 轴为时间步 T，Y 轴第 0 行为 Blank 分隔符，1–10 对应数字 0–9。")
         
         fig, ax = plt.subplots(figsize=(15, 6))
-        
-        # 约定用户自定义色盘需求：
-        # Blank (row 0) 使用极其显眼的暖色（亮红色凸出），其他使用深蓝到浅蓝（Blues）
-        # 我们巧妙创建一个叠加的 mask 热图实现分层渲染。
         
         mask_blank = np.ones_like(probs, dtype=bool)
         mask_blank[0, :] = False  # 释放第一行(Blank)用暖色系
@@ -169,7 +165,7 @@ def render_v2_ui():
         
         # 画 Blank (行 0) 的暖色调
         sns.heatmap(probs, mask=mask_blank, cmap='Reds', cbar=False, ax=ax,
-                    yticklabels=["Blank (∅)"] + [str(i) for i in range(10)])
+                    yticklabels=["Blank (-)"] + [str(i) for i in range(10)])
                     
         # 画 字符 (行 1-10) 的冷色调
         sns.heatmap(probs, mask=mask_chars, cmap='Blues', cbar=True, ax=ax)
@@ -178,13 +174,14 @@ def render_v2_ui():
         plt.ylabel("Character Classes")
         plt.tight_layout()
         st.pyplot(fig)
+        plt.close(fig)
         
-        st.subheader("3. 动态规划路径解锁 (Greedy Decoding)")
+        render_section_head("3. 贪心解码路径 (Greedy Decoding)")
         
         # 进行最简便的 CTC 贪心解码：取每一步概率最大者，去重，跳过 0(Blank)
         best_path_indices = np.argmax(probs, axis=0) # [T]
         
-        raw_seq = [str(i-1) if i > 0 else "∅" for i in best_path_indices]
+        raw_seq = [str(i-1) if i > 0 else "-" for i in best_path_indices]
         st.code("  ".join(raw_seq), language="bash")
         
         decoded_string = []
@@ -196,5 +193,5 @@ def render_v2_ui():
             prev_idx = idx
             
         final_text = "".join(decoded_string)
-        st.success("CRNN 序列收敛推测成功！", icon="✅")
+        st.success("CRNN 序列解码完成。")
         st.metric(label="最终文本", value=final_text)

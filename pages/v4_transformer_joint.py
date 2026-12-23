@@ -12,35 +12,34 @@ import seaborn as sns
 from models.v4_transformer_joint import V4JointModel
 from train_v4_joint import train_v4_joint_model
 from train_v4_joint import VOCAB_SIZE_ATTN, VOCAB_SIZE_CTC, id2char_attn, id2char_ctc, EOS_TOKEN
+from utils.ui_theme import apply_chart_style, render_page_header, render_section_head
 
 def render_v4_ui():
-    st.title("OCR V4: CNN+Transformer 与 CTC-Attention 双轨联合训练")
-    st.markdown("""
-    > “效率与精度的双面真理”
-    > 本系统抛弃了慢速串行的 LSTM，用强大的 **Transformer Encoder** (平行算力与全局感受野) 取代之。
-    > 同时引入了并联的双路解法：一条辅路依靠 `CTC` 进行严厉的硬对齐保底，另一条主路依靠 `Attention` 预测语言语义。
-    > 它解决了单独使用 Attention 容易发生的**对齐漂移现象 (Alignment Drift)**。
-    """)
+    apply_chart_style()
+    device_txt = "GPU (CUDA)" if torch.cuda.is_available() else "CPU"
+    render_page_header(
+        eyebrow="ALGORITHM LAB · V4",
+        title="OCR V4：CNN + Transformer 与 CTC-Attention 双轨联合",
+        description="使用 Transformer Encoder 替代循环网络，联合优化 CTC 硬对齐与 Attention 解码分支，支持可选前置 STN 矫正。",
+        meta_items=[("加速设备", device_txt)],
+    )
     
     # --- 侧边栏: 训练控制台 ---
-    st.sidebar.header("⚙️ V4 训练控制台 (Joint Training)")
-    st.sidebar.markdown("双 Loss 共同回传，模型将收敛出兼顾时序与上下文的稳固特征。")
-    
-    device_txt = "GPU (CUDA)" if torch.cuda.is_available() else "CPU"
-    st.sidebar.success(f"当前加速引擎: **{device_txt}**")
+    st.sidebar.markdown('<div class="ocr-nav-label">V4 训练控制台</div>', unsafe_allow_html=True)
+    st.sidebar.caption("CTC 与 CrossEntropy 联合损失训练配置。")
 
-    train_epochs = st.sidebar.slider("🏃 训练轮次 (Epochs)", min_value=1, max_value=100, value=20, key="v4_ep")
-    batch_size = st.sidebar.selectbox("📦 Batch Size", [16, 32, 64, 128], index=1, key="v4_bs")
-    learning_rate = st.sidebar.number_input("📉 学习率 (LR)", min_value=0.00001, max_value=0.1, value=0.001, step=0.0001, format="%.5f", key="v4_lr")
+    train_epochs = st.sidebar.slider("训练轮次 (Epochs)", min_value=1, max_value=100, value=20, key="v4_ep")
+    batch_size = st.sidebar.selectbox("Batch Size", [16, 32, 64, 128], index=1, key="v4_bs")
+    learning_rate = st.sidebar.number_input("学习率 (LR)", min_value=0.00001, max_value=0.1, value=0.001, step=0.0001, format="%.5f", key="v4_lr")
     
-    st.sidebar.markdown("---")
-    st.sidebar.markdown("🧠 **混合架构剖析 (沙盒动态调参) ⚠️**")
-    use_stn = st.sidebar.checkbox("📐 启用前置 STN (Spatial Transformer Network)", value=False, help="让网络自己学习如何对扭曲、透视变形的文本区域进行几何拉伸和矫正。开启后需重新训练独立模型权重。")
-    lambda_ctc = st.sidebar.slider("⚖️ CTC Loss 权重比例 (0~1)", min_value=0.0, max_value=1.0, value=0.2, step=0.1, key="v4_lam", help="1.0 = 纯 CTC (绝对硬对齐但无语境)；  0.0 = 纯 Attention (容易视线漂移出错)。  默认为 0.2，让主路学习语言逻辑，让 CTC 在一旁当纠错保底。")
-    num_layers = st.sidebar.slider("🧱 Transformer 层数", min_value=1, max_value=3, value=1, key="v4_nl", help="对于 32x256 的简单特征序列，1 层足以交流。更深的层数反而容易造成全局注意力稀释化并退化为噪声。")
-    nhead = st.sidebar.selectbox("🎯 Multi-head Attention 头数", [1, 2, 4], index=1, key="v4_nh", help="决定了网络有多几个不同维度的观察视角。")
+    st.sidebar.divider()
+    st.sidebar.markdown('<div class="ocr-nav-label">结构参数</div>', unsafe_allow_html=True)
+    use_stn = st.sidebar.checkbox("启用前置 STN (Spatial Transformer)", value=False)
+    lambda_ctc = st.sidebar.slider("CTC Loss 权重比例 (0~1)", min_value=0.0, max_value=1.0, value=0.2, step=0.1, key="v4_lam")
+    num_layers = st.sidebar.slider("Transformer 层数", min_value=1, max_value=3, value=1, key="v4_nl")
+    nhead = st.sidebar.selectbox("Multi-head Attention 头数", [1, 2, 4], index=1, key="v4_nh")
     
-    if st.sidebar.button("🚀 开始训练新模型 (V4)"):
+    if st.sidebar.button("开始训练 (V4)", type="primary", width="stretch", key="v4_train_btn"):
         st.sidebar.info("编译 Transformer 参数，开启多目标损失联合优化...")
         
         progress_bar = st.sidebar.progress(0)
@@ -83,6 +82,8 @@ def render_v4_ui():
         )
         
         st.sidebar.success(f"V4 联合训练完成！最佳 Loss: {best_loss:.4f}")
+        from core.engines import clear_engine_cache
+        clear_engine_cache()
         st.cache_resource.clear()
 
     # --- 核心推理与双面真理对比 UI ---
@@ -100,7 +101,7 @@ def render_v4_ui():
                 model.eval()
                 return model, device
             except RuntimeError:
-                st.sidebar.error("⚠️ 本地权重模型的 Transformer 层数或头数与当前左侧选择不匹配！请点击上方「开始训练」重新编译对齐尺寸。")
+                st.sidebar.error("本地权重模型的 Transformer 层数或头数与当前左侧配置不匹配，请重新训练或调整参数。")
                 return None, device
         return None, device
         
@@ -135,9 +136,9 @@ def render_v4_ui():
         # UI: 让用户选择哪一行来深入剖析注意力矩阵
         selected_idx = 0
         if len(text_lines) > 1:
-            cols = st.columns(len(text_lines))
+            cols = st.columns(min(len(text_lines), 4))
             for i, line_img in enumerate(text_lines):
-                cols[i].image(line_img, caption=f"行 {i+1}", use_container_width=True)
+                cols[i % len(cols)].image(line_img, caption=f"行 {i+1}", width="stretch")
             selected_idx = st.radio("选择要分析的行：", range(len(text_lines)), format_func=lambda x: f"行 {x+1}", horizontal=True)
             
         target_line_pil = text_lines[selected_idx]
@@ -183,24 +184,18 @@ def render_v4_ui():
             decoded_chars.append(id2char_attn.get(p, "?"))
             valid_steps += 1
             
-        st.success(f"🟢 **Attention 分支语境译码结果**: `{''.join(decoded_chars)}`")
+        st.success(f"Attention 分支译码结果：`{''.join(decoded_chars)}`")
 
-        st.markdown("---")
-        st.subheader("⚖️ 双分支联合对齐论证中心 (CTC vs Attention)")
-        st.markdown("在这里，你将能清楚洞悉，当网络在进行特征寻找时，两条分支各自秉承的世界观与对齐方案。通过这二者的结合，诞生了最稳固的全局视野模型。")
+        render_section_head("双分支联合对齐分析 (CTC vs Attention)", "左侧展示 CTC 帧级硬对齐概率分布，右侧展示 Attention 解码步的空间聚焦权重。")
 
         col1, col2 = st.columns([1, 1])
         
         with col1:
-            st.markdown("##### 🔍 1. 辅路约束：CTC 严格硬对齐热图")
-            st.markdown("使用 Blank (深红色) 填塞一切无字之境，严格杜绝虚幻的复读与漂移。")
+            st.caption("1. CTC 硬对齐热图（Blank 隔离无字区间）")
             fig_ctc, ax_ctc = plt.subplots(figsize=(8, 4))
             
             # 矩阵转置：[类别, 时间跨度 T=32]。Y轴为所有的字母种类，X轴为特征窗格。
             ctc_T = ctc_probs.T
-            
-            # 将 Blank(0) 单独拿出来渲染暖色调吸引眼球，其余冷色调
-            cmap_custom = sns.diverging_palette(240, 10, as_cmap=True) # 蓝到红
             
             sns.heatmap(ctc_T, cmap="coolwarm", cbar=True, ax=ax_ctc)
             ylabels = ["Blank(0)"] + [id2char_ctc.get(i, "?") for i in range(1, VOCAB_SIZE_CTC)]
@@ -211,12 +206,11 @@ def render_v4_ui():
             plt.close(fig_ctc)
 
         with col2:
-            st.markdown("##### 👁️ 2. 主路决策：Attention 多态视线叠加")
+            st.caption("2. Attention 空间聚焦叠加")
             if valid_steps == 0:
-                st.info("Attention 未能在图片上解码出合法语义。")
+                st.info("Attention 未能在图片上解码出有效序列。")
             else:
-                st.markdown("通过 LSTM/Transformer 混合，自回归地回读上一个字符进而去追踪下一个图像焦点。")
-                step_idx = st.slider("👉 滑动游走每一帧决策点：", min_value=0, max_value=max(1, valid_steps-1), value=0, key="v4_slide")
+                step_idx = st.slider("选择解码时间步：", min_value=0, max_value=max(1, valid_steps-1), value=0, key="v4_slide")
                 
                 if step_idx < valid_steps:
                     current_char = decoded_chars[step_idx]
@@ -237,14 +231,11 @@ def render_v4_ui():
                     heatmap = cv2.applyColorMap(attn_norm, cv2.COLORMAP_JET)
                     overlay = cv2.addWeighted(bg_rgb, 0.4, heatmap, 0.6, 0)
                     
-                    st.image(overlay, caption=f"Jet Heatmap Overlay (Step: {step_idx})", use_container_width=True)
+                    st.image(overlay, caption=f"Jet Heatmap Overlay (Step: {step_idx})", width="stretch")
 
         if last_self_attn is not None:
-            with st.expander("🛠️ 【高阶向】Transformer 全局自相注意力矩阵 (Self-Attention)", expanded=False):
-                st.markdown("""
-                这是为何 Transformer 能够击溃古老 RNN 的终极所在：一次性并发计算全域！
-                这幅图描绘了 **32 个时间切片彼此之间的联想强度**。对角线代表自身特征，非对角线处的亮斑意味着 `左边部分` 成功察觉到了 `右边部分` 的遥远羁绊。
-                """)
+            with st.expander("Transformer 全局自注意力矩阵 (Self-Attention)", expanded=False):
+                st.caption("展示 32 个时间切片两两之间的自相关权重分布。")
                 fig_sa, ax_sa = plt.subplots(figsize=(6, 6))
                 sns.heatmap(last_self_attn, cmap="viridis", square=True, cbar=True, ax=ax_sa)
                 ax_sa.set_xlabel("Query Time Steps")
